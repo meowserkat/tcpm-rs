@@ -1,5 +1,7 @@
 # tcpm (Twitch Channel Points Miner, Rust): handoff
 
+> Moved to `meowserkat/tcpm-rs`. The project is now the repository root; any `tcpm-rs/` paths and `claude-projects` references below are from before the move.
+
 As of 2026-12-27, version **0.0.17**. Setup and use: [README.md](README.md). Full history: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it is

@@ -29,7 +29,7 @@ Current version: **0.0.17**. See [CHANGELOG.md](CHANGELOG.md) for detailed relea
 
 ## Download (Windows)
 
-[tcpm-rs-windows-x64.zip](https://github.com/meowserkat/claude-projects/releases/download/tcpm-rs-latest/tcpm-rs-windows-x64.zip):
+[tcpm-rs-windows-x64.zip](https://github.com/meowserkat/tcpm-rs/releases/download/tcpm-rs-latest/tcpm-rs-windows-x64.zip):
 extract it, then run `tcpm.exe init` once, edit `config.toml`, and run `tcpm.exe`.
 
 ## Build

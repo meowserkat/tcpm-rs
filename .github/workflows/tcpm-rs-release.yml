@@ -1,0 +1,108 @@
+# Builds, tests and publishes tcpm for Windows.
+#
+# Pull requests: build and test only.
+# main: also publishes a release when the version in Cargo.toml has none yet, so raising
+# the version is what publishes.
+#   tcpm-rs-v<version>   kept for good
+#   tcpm-rs-latest       replaced every time, so the download link in the README never changes
+# To run it by hand: Actions tab -> "tcpm-rs release" -> Run workflow.
+
+name: tcpm-rs release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Only the publish job may change anything in the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: tcpm-rs-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows:
+    name: Build and test (Windows)
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    env:
+      # Link the C runtime into tcpm.exe, so it runs on a PC without the Visual C++ redistributable.
+      RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Read version
+        id: v
+        run: echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - run: cargo test --release
+      - run: cargo build --release
+
+      - name: Package
+        run: |
+          mkdir out
+          cp target/release/tcpm.exe README.md CHANGELOG.md out/
+          (cd out && 7z a -tzip tcpm-rs-windows-x64.zip tcpm.exe README.md CHANGELOG.md > /dev/null)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tcpm-rs-windows-x64
+          path: out/tcpm-rs-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish release
+    needs: windows
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.windows.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: tcpm-rs-windows-x64
+          path: out
+
+      - name: Publish
+        run: |
+          tag="tcpm-rs-v$VERSION"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag is already published; raise the version in Cargo.toml to publish a new build."
+            exit 0
+          fi
+          # tcpm is GPL-3.0, so the source goes out with the program.
+          git archive --format=zip --prefix=tcpm-rs/ -o out/tcpm-rs-source.zip HEAD
+          (cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          {
+            echo "**Windows:** download **tcpm-rs-windows-x64.zip**, extract it, then run \`tcpm.exe init\` once and \`tcpm.exe\`."
+            echo
+            # This version's section of the changelog.
+            awk -v v="[$VERSION]" '/^## /{on = ($2 == v); next} on' CHANGELOG.md
+          } > notes.md
+          gh release create "$tag" out/* --target "$GITHUB_SHA" \
+            --title "tcpm $VERSION" --notes-file notes.md --latest=false
+          # Replaced as a whole, so its files and notes always belong to the same version.
+          if gh release view tcpm-rs-latest > /dev/null 2>&1; then
+            gh release delete tcpm-rs-latest --cleanup-tag --yes
+          fi
+          gh release create tcpm-rs-latest out/* --target "$GITHUB_SHA" \
+            --title "tcpm: newest version ($VERSION)" --notes-file notes.md --latest=false
