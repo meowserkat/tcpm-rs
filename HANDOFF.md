@@ -57,14 +57,15 @@ against UTC, and `bet_placed` never set.
   were then checked only by your runs.
 - Not yet confirmed against the real service: whether Twitch accepts the unfollow/re-follow requests, and whether
   last-stream dates fill in (if every offline channel says "no recent streams", check `logs\<user>.log` for `last-broadcast`).
-- There is no CI. The zip's `.github/workflows/build.yml` was left out because workflows only run from the repository root.
+- `.github/workflows/tcpm-rs-release.yml` tests and builds the Windows `.exe` on pull requests. On `main` it also publishes
+  `tcpm-rs-v<version>` and `tcpm-rs-latest` when that version has no release yet. The zip's Linux and macOS builds were
+  not carried over.
 
 ## Next steps
 
-1. Add a root workflow (`.github/workflows/tcpm-rs-release.yml`) that tests and builds the Windows `.exe`, like the other projects.
-2. Try Unfollow on one channel and check your Following list on Twitch.
-3. When upstream changes `constants.py` (GQL hashes), copy the new values into `src/constants.rs`.
-4. Later: commit `Cargo.lock` so builds on different PCs use the same library versions.
+1. Try Unfollow on one channel and check your Following list on Twitch.
+2. When upstream changes `constants.py` (GQL hashes), copy the new values into `src/constants.rs`.
+3. Later: commit `Cargo.lock` so builds on different PCs (and the release workflow) use the same library versions.
 
 ## Making a change
 
