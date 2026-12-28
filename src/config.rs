@@ -1,6 +1,6 @@
 //! TOML configuration (replaces the Python `run.py`/`example.py` runner script).
 
-use crate::logic::{BetSettings, ChatPresence, FilterCondition, Priority};
+use crate::logic::{BetSettings, ChatPresence, DelayMode, FilterCondition, Priority};
 use anyhow::{anyhow, Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -84,20 +84,15 @@ pub struct AnalyticsCfg {
     pub host: String,
     #[serde(default = "default_port")]
     pub port: u16,
-    /// Dashboard auto-refresh in minutes.
-    #[serde(default = "default_refresh")]
-    pub refresh: u32,
-    #[serde(default = "default_days")]
-    pub days_ago: u32,
+    /// `refresh` and `days_ago` do nothing; accepted so older configs still load.
+    #[serde(default, rename = "refresh")]
+    _refresh: u32,
+    #[serde(default, rename = "days_ago")]
+    _days_ago: u32,
 }
 impl Default for AnalyticsCfg {
     fn default() -> Self {
-        AnalyticsCfg {
-            host: default_host(),
-            port: default_port(),
-            refresh: default_refresh(),
-            days_ago: default_days(),
-        }
+        AnalyticsCfg { host: default_host(), port: default_port(), _refresh: 0, _days_ago: 0 }
     }
 }
 fn default_host() -> String {
@@ -105,12 +100,6 @@ fn default_host() -> String {
 }
 fn default_port() -> u16 {
     5000
-}
-fn default_refresh() -> u32 {
-    5
-}
-fn default_days() -> u32 {
-    7
 }
 
 /// Every field optional so per-streamer entries can override only what they need.
@@ -221,6 +210,9 @@ impl StreamerSettingsCfg {
                 None => None,
             },
         };
+        if bet.delay_mode == DelayMode::Percentage && !(0.0..=1.0).contains(&bet.delay) {
+            return Err(anyhow!("delay_mode PERCENTAGE needs a delay from 0 to 1 (0.5 = halfway), not {}", bet.delay));
+        }
         Ok(StreamerSettings {
             make_predictions: self.make_predictions.or(base.make_predictions).unwrap_or(true),
             follow_raid: self.follow_raid.or(base.follow_raid).unwrap_or(true),
@@ -376,8 +368,6 @@ file_level = "debug"
 [analytics]
 host = "127.0.0.1"
 port = 5000
-refresh = 5
-days_ago = 7
 
 [streamer_defaults]
 make_predictions = false
@@ -442,6 +432,16 @@ delay = 6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percentage_delay_must_be_a_fraction() {
+        let cfg = |delay| StreamerSettingsCfg {
+            bet: BetCfg { delay_mode: Some("PERCENTAGE".into()), delay: Some(delay), ..Default::default() },
+            ..Default::default()
+        };
+        assert!(cfg(0.5).resolve(&Default::default()).is_ok());
+        assert!(cfg(6.0).resolve(&Default::default()).is_err());
+    }
 
     #[test]
     fn example_config_parses() {

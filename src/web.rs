@@ -35,8 +35,20 @@ pub async fn serve(app: Arc<App>, host: String, port: u16, extra: Option<Router>
     if let Some(r) = extra {
         router = router.merge(r);
     }
+    let bound = host.clone();
+    router =
+        router.layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| {
+            let ok = allowed(&bound, header(&req, "host"), header(&req, "origin"));
+            async move {
+                if ok {
+                    next.run(req).await
+                } else {
+                    (StatusCode::FORBIDDEN, "request from another site or host name refused").into_response()
+                }
+            }
+        }));
     let addr = format!("{host}:{port}");
-    if !(host == "127.0.0.1" || host == "localhost" || host == "::1") {
+    if !is_loopback(&host) {
         tracing::warn!("Web GUI has no password and is bound to {host}; anyone who can reach it can change settings.");
     }
     match tokio::net::TcpListener::bind(&addr).await {
@@ -47,6 +59,47 @@ pub async fn serve(app: Arc<App>, host: String, port: u16, extra: Option<Router>
             }
         }
         Err(e) => tracing::error!("Can't bind web GUI to {addr}: {e}"),
+    }
+}
+
+fn is_loopback(name: &str) -> bool {
+    matches!(name, "127.0.0.1" | "localhost" | "::1" | "[::1]")
+}
+
+fn header<'a>(req: &'a axum::extract::Request, name: &str) -> Option<&'a str> {
+    req.headers().get(name).map(|v| v.to_str().unwrap_or(""))
+}
+
+/// The GUI has no password, so refuse what a foreign web page could send: a request whose
+/// `Origin` is another site, or (when bound to this PC only) a `Host` that isn't this PC
+/// (DNS rebinding).
+fn allowed(bound: &str, host: Option<&str>, origin: Option<&str>) -> bool {
+    let host = host.unwrap_or("");
+    let name = match host.rsplit_once(':') {
+        Some((n, port)) if port.parse::<u16>().is_ok() => n,
+        _ => host,
+    };
+    if is_loopback(bound) && !is_loopback(name) {
+        return false;
+    }
+    origin.is_none_or(|o| o.split_once("://").is_some_and(|(_, a)| a.eq_ignore_ascii_case(host)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allowed;
+
+    #[test]
+    fn refuses_other_sites_and_rebinding() {
+        let me = Some("127.0.0.1:5000");
+        assert!(allowed("127.0.0.1", me, None));
+        assert!(allowed("127.0.0.1", me, Some("http://127.0.0.1:5000")));
+        assert!(allowed("127.0.0.1", Some("[::1]:5000"), None));
+        assert!(!allowed("127.0.0.1", me, Some("https://evil.example")));
+        assert!(!allowed("127.0.0.1", me, Some("null")));
+        assert!(!allowed("127.0.0.1", Some("evil.example:5000"), None));
+        assert!(allowed("0.0.0.0", Some("192.168.1.5:5000"), Some("http://192.168.1.5:5000")));
+        assert!(!allowed("0.0.0.0", Some("192.168.1.5:5000"), Some("https://evil.example")));
     }
 }
 
@@ -464,7 +517,7 @@ for(const v of ['channels','activity','analytics'])$('#v-'+v).hidden=VIEW!==v;
 document.title={channels:'Channels',activity:'Recent activity',analytics:'Analytics'}[VIEW]+' · Points Miner';
 // ---- analytics view
 let acur=null,achart=null,arows=[];
-const iso=o=>new Date(Date.now()-o*864e5).toISOString().slice(0,10);
+const iso=o=>new Date(Date.now()-o*864e5).toLocaleDateString('en-CA'); // local yyyy-mm-dd
 function loadApex(){return window.ApexCharts?Promise.resolve():new Promise((ok,bad)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/apexcharts/3.45.1/apexcharts.min.js';s.onload=ok;s.onerror=bad;document.head.appendChild(s)})}
 async function aList(){try{arows=await (await fetch('streamers')).json()}catch(e){arows=[]}aDraw();if(!acur&&arows.length)aSelect(arows[0].name);if(!arows.length)$('#achart').innerHTML='<div class="empty">No analytics data yet. Points history appears here as channels earn points.</div>'}
 function aDraw(){const k=$('#asort').value;const r=[...arows].sort((a,b)=>k==='name'?a.name.localeCompare(b.name):(b[k]||0)-(a[k]||0));

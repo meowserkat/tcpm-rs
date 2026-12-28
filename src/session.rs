@@ -48,11 +48,13 @@ pub async fn play(app: &Arc<App>) {
     app.notifier.event(Event::Other, "▶ Connecting to Twitch…");
     let a = app.clone();
     let h = tokio::spawn(async move {
-        if let Err(e) = run_session(&a).await {
+        // Everything that can fail happens before any worker starts, so retrying is safe.
+        // ■ Stop aborts this task.
+        while let Err(e) = run_session(&a).await {
             tracing::error!("Session failed to start: {e:#}");
-            a.notifier.event(Event::Other, format!("⚠ Session failed to start: {e}"));
-            // Can't hold the control lock here (we may be aborted by it), so stop inline.
-            stop_inner(&a);
+            a.notifier.event(Event::Other, format!("⚠ Session failed to start, retrying in 60 s: {e}"));
+            *a.loading.lock() = format!("Retrying in 60 s: {e}");
+            tokio::time::sleep(Duration::from_secs(60)).await;
         }
     });
     app.tasks.lock().push(h);
@@ -116,7 +118,7 @@ async fn run_session(app: &Arc<App>) -> anyhow::Result<()> {
     if app.cfg.followers || app.cfg.streamers.is_empty() {
         *app.loading.lock() = "Fetching the channels you follow…".into();
         app.notifier.event(Event::Other, "📋 Fetching the channels you follow…");
-        let f = app.get_followers(&app.cfg.followers_order).await;
+        let f = app.get_followers(&app.cfg.followers_order).await?;
         tracing::info!("📋 Load {} followers from your profile!", f.len());
         for u in f {
             if !blacklist.contains(&u) && seen.insert(u.clone()) {
@@ -124,7 +126,6 @@ async fn run_session(app: &Arc<App>) -> anyhow::Result<()> {
             }
         }
     }
-    let first_new = app.streamers.lock().len();
     if !wanted.is_empty() {
         tracing::info!("🤓 Loading data for {} new streamers. Please wait...", wanted.len());
     }
@@ -204,10 +205,6 @@ async fn run_session(app: &Arc<App>) -> anyhow::Result<()> {
                 let pause = rand::thread_rng().gen_range(0.2..0.5);
                 tokio::time::sleep(Duration::from_secs_f64(pause)).await;
                 app.load_channel_points_context(i).await;
-                if i >= first_new {
-                    let mut s = app.streamers.lock();
-                    s[i].starting_points = s[i].channel_points;
-                }
                 app.check_streamer_online(i).await;
                 let k = done.fetch_add(1, Ordering::Relaxed) + 1;
                 *app.loading.lock() = format!("Checking points and live status… {k}/{n}");

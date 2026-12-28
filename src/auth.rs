@@ -47,6 +47,10 @@ pub async fn validate(http: &reqwest::Client, token: &str) -> Result<Option<(Str
     if resp.status().as_u16() == 401 {
         return Ok(None);
     }
+    // A Twitch outage (5xx, 429) says nothing about the token.
+    if !resp.status().is_success() {
+        bail!("Twitch answered HTTP {}", resp.status());
+    }
     let v: Value = resp.json().await?;
     match (v["login"].as_str(), v["user_id"].as_str()) {
         (Some(l), Some(u)) => Ok(Some((l.to_string(), u.to_string()))),

@@ -132,7 +132,11 @@ impl Notifier {
         let me = self.clone();
         tokio::spawn(async move {
             if let Err(e) = me.send_all(event, &msg).await {
-                tracing::debug!("notification error: {e:#}");
+                let e = match e.downcast::<reqwest::Error>() {
+                    Ok(e) => e.without_url().to_string(), // the address can contain a token
+                    Err(e) => e.to_string(),
+                };
+                tracing::debug!("notification error: {e}");
             }
         });
     }

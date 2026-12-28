@@ -80,7 +80,7 @@ async fn run_connection(
             data["auth_token"] = json!(app.token);
         }
         let msg = json!({"type": "LISTEN", "nonce": random_alnum(30), "data": data});
-        tracing::debug!("#{index} - Send: {msg}");
+        tracing::debug!("#{index} - LISTEN {}", t.key()); // never log `msg`: it holds the token
         tx.send(WsMessage::Text(msg.to_string())).await?;
     }
 
@@ -255,7 +255,7 @@ fn on_points(app: &Arc<App>, idx: usize, m: &Msg) {
     match m.kind.as_str() {
         "points-earned" | "points-spent" => {
             if let Some(b) = m.data["balance"]["balance"].as_i64() {
-                app.streamers.lock()[idx].channel_points = b;
+                app.streamers.lock()[idx].set_balance(b);
             }
             let reason = jstr(&m.data["point_gain"]["reason_code"]);
             app.record_series(idx, if m.kind == "points-earned" { &reason } else { "Spent" });

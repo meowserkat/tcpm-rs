@@ -25,6 +25,41 @@ pub fn jstr(v: &Value) -> String {
     }
 }
 
+/// Read a JSON object we are going to rewrite. `Ok(None)`: no file yet, or a damaged one that
+/// was set aside as `.bad`. `Err`: the file can't be read or set aside, so don't overwrite it.
+pub fn read_json(path: &std::path::Path) -> std::io::Result<Option<Value>> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(v) if v.is_object() => Ok(Some(v)),
+        _ => {
+            let bad = path.with_extension("json.bad");
+            std::fs::rename(path, &bad)?;
+            tracing::error!("{} is damaged; kept as {}", path.display(), bad.display());
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn damaged_file_is_kept_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("tcpm-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("u.json");
+        assert!(super::read_json(&p).unwrap().is_none());
+        std::fs::write(&p, "{half").unwrap();
+        assert!(super::read_json(&p).unwrap().is_none());
+        assert_eq!(std::fs::read_to_string(dir.join("u.json.bad")).unwrap(), "{half");
+        assert!(!p.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 // ---------------------------------------------------------------- stream
 
 #[derive(Debug, Clone, PartialEq)]
@@ -306,6 +341,8 @@ pub struct Streamer {
     pub offline_at: f64,
     pub channel_points: i64,
     pub starting_points: i64,
+    /// A real balance has arrived, so `starting_points` is set.
+    has_balance: bool,
     pub community_goals: HashMap<String, CommunityGoal>,
     #[allow(dead_code)]
     pub viewer_is_mod: bool,
@@ -351,6 +388,7 @@ impl Streamer {
             offline_at: 0.0,
             channel_points: 0,
             starting_points: 0,
+            has_balance: false,
             community_goals: HashMap::new(),
             viewer_is_mod: false,
             active_multipliers: vec![],
@@ -372,6 +410,14 @@ impl Streamer {
             last_broadcast_title: String::new(),
             last_broadcast_game: String::new(),
         }
+    }
+
+    pub fn set_balance(&mut self, points: i64) {
+        if !self.has_balance {
+            self.has_balance = true;
+            self.starting_points = points;
+        }
+        self.channel_points = points;
     }
 
     /// Credit watch time after a successful minute-watched ping.

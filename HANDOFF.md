@@ -2,7 +2,7 @@
 
 > Moved to `meowserkat/tcpm-rs`. The project is now the repository root; any `tcpm-rs/` paths and `claude-projects` references below are from before the move.
 
-As of 2026-12-27, version **0.0.17**. Setup and use: [README.md](README.md). Full history: [CHANGELOG.md](CHANGELOG.md).
+As of 2026-12-27, version **0.0.18**. Setup and use: [README.md](README.md). Full history: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it is
 
@@ -55,7 +55,8 @@ against UTC, and `bet_placed` never set.
 - 0.0.17 is on `main` (merged in pull request 4 on 2026-11-21).
 - `state/` added to `tcpm-rs/.gitignore` on 2026-12-27; it was missing before, so check `git status` in an old clone before committing.
 - It builds and runs on Windows with `cargo build --release`; the last build seen was on 2026-12-12 on a second PC.
-- 13 unit tests, mostly in `src/logic.rs`. Twitch-facing features were written without being able to reach Twitch, and
+- 0.0.18 (2026-12-27) fixes the findings of a code audit; chat now uses Twitch's secure WebSocket, not yet tried live.
+- Unit tests, mostly in `src/logic.rs`. Twitch-facing features were written without being able to reach Twitch, and
   were then checked only by your runs.
 - Not yet confirmed against the real service: whether Twitch accepts the unfollow/re-follow requests, and whether
   last-stream dates fill in (if every offline channel says "no recent streams", check `logs\<user>.log` for `last-broadcast`).

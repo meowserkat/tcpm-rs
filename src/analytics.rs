@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json};
 use axum::routing::get;
 use axum::Router;
-use chrono::{NaiveDate, TimeZone, Utc};
+use chrono::{Local, NaiveDate, TimeZone, Utc};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -46,10 +46,8 @@ impl Analytics {
     fn append(&self, streamer: &str, key: &str, item: Value) {
         let _g = self.lock.lock();
         let path = self.file(streamer);
-        let mut doc: Value = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_else(|| json!({}));
+        let Ok(old) = crate::models::read_json(&path) else { return };
+        let mut doc = old.unwrap_or_else(|| json!({}));
         if !doc[key].is_array() {
             doc[key] = json!([]);
         }
@@ -123,7 +121,7 @@ fn filter(doc: &Value, r: &Range) -> Value {
     let day_ms = |s: &Option<String>, end: bool| -> Option<i64> {
         let d = NaiveDate::parse_from_str(s.as_deref()?, "%Y-%m-%d").ok()?;
         let t = if end { d.and_hms_opt(23, 59, 59)? } else { d.and_hms_opt(0, 0, 0)? };
-        Some(Utc.from_utc_datetime(&t).timestamp() * 1000)
+        Some(Local.from_local_datetime(&t).earliest()?.timestamp() * 1000)
     };
     let (lo, hi) = (day_ms(&r.start, false).unwrap_or(i64::MIN), day_ms(&r.end, true).unwrap_or(i64::MAX));
     let pick = |key: &str| -> Value {
@@ -139,22 +137,13 @@ fn filter(doc: &Value, r: &Range) -> Value {
     json!({"series": pick("series"), "annotations": pick("annotations")})
 }
 
-#[allow(dead_code)]
-struct Srv {
-    a: Analytics,
-    refresh: u32,
-    days_ago: u32,
-    username: String,
-}
-
 /// Analytics routes (mounted into the web GUI server).
-pub fn router(a: Analytics, refresh: u32, days_ago: u32, username: String) -> Router {
-    let st = Arc::new(Srv { a, refresh, days_ago, username });
+pub fn router(a: Analytics) -> Router {
     Router::new()
         .route("/streamers", get(streamers))
         .route("/json/:streamer", get(one))
         .route("/json_all", get(all))
-        .with_state(st)
+        .with_state(a)
 }
 
 /// Keep responses small: at most `max` points, always including the last one.
@@ -172,8 +161,7 @@ fn downsample(v: &mut Value, max: usize) {
     }
 }
 
-async fn streamers(State(s): State<Arc<Srv>>) -> Json<Value> {
-    let a = s.a.clone();
+async fn streamers(State(a): State<Analytics>) -> Json<Value> {
     let v = tokio::task::spawn_blocking(move || {
         a.list()
             .into_iter()
@@ -189,8 +177,7 @@ async fn streamers(State(s): State<Arc<Srv>>) -> Json<Value> {
     Json(Value::Array(v))
 }
 
-async fn one(State(s): State<Arc<Srv>>, AxPath(name): AxPath<String>, Query(r): Query<Range>) -> impl IntoResponse {
-    let a = s.a.clone();
+async fn one(State(a): State<Analytics>, AxPath(name): AxPath<String>, Query(r): Query<Range>) -> impl IntoResponse {
     let doc = tokio::task::spawn_blocking(move || a.read(&name).map(|d| (d, name))).await.ok().flatten();
     match doc {
         Some((doc, _)) => {
@@ -202,8 +189,7 @@ async fn one(State(s): State<Arc<Srv>>, AxPath(name): AxPath<String>, Query(r): 
     }
 }
 
-async fn all(State(s): State<Arc<Srv>>) -> Json<Value> {
-    let a = s.a.clone();
+async fn all(State(a): State<Analytics>) -> Json<Value> {
     let v = tokio::task::spawn_blocking(move || {
         a.list()
             .into_iter()

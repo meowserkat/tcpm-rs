@@ -9,6 +9,38 @@ when you need to do something after updating.
 
 ---
 
+## [0.0.18] — 2026-12-27
+
+### Fixed
+- **The login token was written to the log file** at `file_level = "debug"` (the default in `init`).
+- One of the two watch slots could stay empty with `ORDER`, the points priorities or `SUBSCRIBED`.
+- Other websites could control the web GUI, for example unfollow channels.
+- Saved order, pins and totals could be overwritten with defaults during startup, or when
+  `state/<user>.json` was damaged. A damaged state or analytics file is now kept as `.json.bad`.
+- Chat sent the login token unencrypted.
+- Unchecked channels could still place a waiting bet or give to community goals.
+- Twitch errors were hidden; bets and donations with no reply were treated as successful.
+- A network problem at startup stopped the miner or loaded part of your follows; it now retries.
+- A Twitch outage could force a new login.
+- "Gained this session" could show the whole balance.
+- Refunded bets were counted as earnings.
+- Analytics date ranges used UTC days instead of local days.
+- Notification errors could log a bot token.
+
+### Changed
+- `delay_mode = "PERCENTAGE"` now requires `delay` from 0 to 1.
+
+### Removed
+- `refresh` and `days_ago` from the example config; they never did anything.
+
+### Upgrade notes
+- Old `logs\<user>.log` files contain your login token. Delete them. If you ever shared one, remove
+  the connection on twitch.tv (Settings, Connections), delete `cookies\<user>.json` and log in again.
+- Behind a reverse proxy, it must pass the original `Host` header with `host` set to a LAN address,
+  or rewrite both `Host` and `Origin` to `127.0.0.1:5000`; otherwise the GUI refuses requests.
+
+---
+
 ## [0.0.17] — 2026-11-03
 
 ### Changed
