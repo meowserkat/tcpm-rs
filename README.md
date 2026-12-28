@@ -25,7 +25,7 @@ No Python, no runtime dependencies — one static-ish executable plus a TOML con
 
 ## Version
 
-Current version: **0.0.17**. See [CHANGELOG.md](CHANGELOG.md) for detailed release notes. The version is shown in the console at startup and in the web GUI header.
+Current version: **0.0.18**. See [CHANGELOG.md](CHANGELOG.md) for detailed release notes. The version is shown in the console at startup and in the web GUI header.
 
 ## Download (Windows)
 

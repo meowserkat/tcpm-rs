@@ -2,13 +2,13 @@
 //! reports when someone mentions you.
 
 use crate::app::App;
-use crate::constants::{IRC_HOST, IRC_PORT};
+use crate::constants::IRC_URL;
 use crate::notify::Event;
+use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
+use tokio_tungstenite::tungstenite::Message;
 
 pub fn spawn(app: Arc<App>, channel: String) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -26,27 +26,31 @@ pub fn spawn(app: Arc<App>, channel: String) -> JoinHandle<()> {
 }
 
 async fn run(app: &Arc<App>, channel: &str) -> anyhow::Result<()> {
-    let stream = TcpStream::connect((IRC_HOST, IRC_PORT)).await?;
-    let (r, mut w) = stream.into_split();
+    let (mut ws, _) = tokio_tungstenite::connect_async(IRC_URL).await?;
     let nick = app.username.to_lowercase();
-    w.write_all(format!("PASS oauth:{}\r\nNICK {nick}\r\nJOIN #{channel}\r\n", app.token).as_bytes()).await?;
+    for line in [format!("PASS oauth:{}", app.token), format!("NICK {nick}"), format!("JOIN #{channel}")] {
+        ws.send(Message::Text(line)).await?;
+    }
 
     let mention = if app.cfg.disable_at_in_nickname { nick.clone() } else { format!("@{nick}") };
-    let mut lines = BufReader::new(r).lines();
-    while let Some(line) = tokio::time::timeout(Duration::from_secs(600), lines.next_line()).await?? {
-        if let Some(rest) = line.strip_prefix("PING") {
-            w.write_all(format!("PONG{rest}\r\n").as_bytes()).await?;
-            continue;
-        }
-        if line.contains("Login authentication failed") {
-            anyhow::bail!("IRC authentication failed");
-        }
-        // :nick!nick@nick.tmi.twitch.tv PRIVMSG #channel :message
-        if let Some((prefix, rest)) = line.split_once(" PRIVMSG ") {
-            let Some((_, msg)) = rest.split_once(" :") else { continue };
-            if msg.to_lowercase().contains(&mention) {
-                let who = prefix.trim_start_matches(':').split('!').next().unwrap_or("?");
-                app.notifier.event(Event::ChatMention, format!("💬 {who} at #{channel} wrote: {msg}"));
+    while let Some(msg) = tokio::time::timeout(Duration::from_secs(600), ws.next()).await? {
+        let Message::Text(text) = msg? else { continue };
+        // One WebSocket message can carry several IRC lines.
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("PING") {
+                ws.send(Message::Text(format!("PONG{rest}"))).await?;
+                continue;
+            }
+            if line.contains("Login authentication failed") {
+                anyhow::bail!("IRC authentication failed");
+            }
+            // :nick!nick@nick.tmi.twitch.tv PRIVMSG #channel :message
+            if let Some((prefix, rest)) = line.split_once(" PRIVMSG ") {
+                let Some((_, msg)) = rest.split_once(" :") else { continue };
+                if msg.to_lowercase().contains(&mention) {
+                    let who = prefix.trim_start_matches(':').split('!').next().unwrap_or("?");
+                    app.notifier.event(Event::ChatMention, format!("💬 {who} at #{channel} wrote: {msg}"));
+                }
             }
         }
     }

@@ -456,7 +456,7 @@ pub struct PredictionResult {
 
 pub fn parse_prediction_result(kind: &str, points_won: Option<i64>, placed_amount: i64) -> PredictionResult {
     let refund = kind == "REFUND";
-    let placed = if refund { 0 } else { placed_amount };
+    let placed = placed_amount;
     let won = points_won.unwrap_or(0);
     let gained = if refund { 0 } else { won - placed };
     let action = match kind {
@@ -507,8 +507,7 @@ pub fn select_streamers(cands: &[WatchCandidate], priority: &[Priority], max: us
         }
         match p {
             Priority::Order => {
-                let room = max - out.len();
-                for c in cands.iter().take(room) {
+                for c in cands {
                     push(&mut out, c.index);
                 }
             }
@@ -518,8 +517,7 @@ pub fn select_streamers(cands: &[WatchCandidate], priority: &[Priority], max: us
                 if *p == Priority::PointsDescending {
                     v.reverse();
                 }
-                let room = max - out.len();
-                for c in v.into_iter().take(room) {
+                for c in v {
                     push(&mut out, c.index);
                 }
             }
@@ -536,8 +534,7 @@ pub fn select_streamers(cands: &[WatchCandidate], priority: &[Priority], max: us
             Priority::Subscribed => {
                 let mut v: Vec<&WatchCandidate> = cands.iter().filter(|c| c.multiplier > 0.0).collect();
                 v.sort_by(|a, b| b.multiplier.partial_cmp(&a.multiplier).unwrap_or(std::cmp::Ordering::Equal));
-                let room = max - out.len();
-                for c in v.into_iter().take(room) {
+                for c in v {
                     push(&mut out, c.index);
                 }
             }
@@ -683,7 +680,7 @@ mod tests {
         let r = parse_prediction_result("LOSE", None, 500);
         assert_eq!(r.gained, -500);
         let r = parse_prediction_result("REFUND", Some(500), 500);
-        assert_eq!((r.placed, r.gained), (0, 0));
+        assert_eq!((r.placed, r.gained), (500, 0)); // the stake is needed to undo its record
     }
 
     #[test]
@@ -710,6 +707,18 @@ mod tests {
             WatchCandidate { index: 2, pinned: true, ..Default::default() },
         ];
         assert_eq!(select_streamers(&c, &[Priority::Streak, Priority::Order], 2), vec![2, 0]);
+    }
+
+    #[test]
+    fn second_slot_filled_when_first_channel_already_picked() {
+        let c = vec![
+            WatchCandidate { index: 0, pinned: true, points: 9, multiplier: 2.0, ..Default::default() },
+            WatchCandidate { index: 1, points: 1, multiplier: 1.0, ..Default::default() },
+        ];
+        use Priority::*;
+        for p in [Order, PointsDescending, Subscribed] {
+            assert_eq!(select_streamers(&c, &[p], 2), vec![0, 1], "{p:?}");
+        }
     }
 
     #[test]

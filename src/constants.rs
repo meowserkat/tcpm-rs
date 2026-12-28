@@ -1,8 +1,7 @@
 //! Twitch endpoints, client identifiers and persisted GraphQL operation hashes.
 
 pub const URL: &str = "https://www.twitch.tv";
-pub const IRC_HOST: &str = "irc.chat.twitch.tv";
-pub const IRC_PORT: u16 = 6667;
+pub const IRC_URL: &str = "wss://irc-ws.chat.twitch.tv:443";
 pub const PUBSUB_URL: &str = "wss://pubsub-edge.twitch.tv/v1";
 pub const GQL_URL: &str = "https://gql.twitch.tv/gql";
 

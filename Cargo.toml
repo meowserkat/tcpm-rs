@@ -1,6 +1,6 @@
 [package]
 name = "tcpm"
-version = "0.0.17"
+version = "0.0.18"
 edition = "2021"
 description = "Twitch Channel Points Miner - a self-contained Rust port of rdavydov/Twitch-Channel-Points-Miner-v2"
 license = "GPL-3.0-only"

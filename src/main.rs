@@ -211,8 +211,7 @@ async fn run(mut cfg: Config) -> Result<()> {
     // Start the web GUI right away so it can show loading progress.
     {
         let c = &app.cfg.analytics;
-        let extra =
-            app.analytics.clone().map(|a| analytics::router(a, c.refresh, c.days_ago.min(365 * 15), username.clone()));
+        let extra = app.analytics.clone().map(analytics::router);
         tokio::spawn(web::serve(app.clone(), c.host.clone(), c.port, extra));
     }
 

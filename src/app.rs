@@ -6,7 +6,7 @@ use crate::analytics::Analytics;
 use crate::config::Config;
 use crate::constants::{ops, ops::Op, CLIENT_ID, CLIENT_VERSION, GQL_URL, URL, USER_AGENT_FIREFOX, USER_AGENT_TV};
 use crate::logic::{self, millify, Priority, WatchCandidate};
-use crate::models::{jstr, now, Campaign, CommunityGoal, Drop, EventPrediction, Game, Streamer};
+use crate::models::{jstr, now, read_json, Campaign, CommunityGoal, Drop, EventPrediction, Game, Streamer};
 use crate::notify::{Event, Notifier};
 use base64::Engine;
 use parking_lot::Mutex;
@@ -187,6 +187,12 @@ impl App {
                 match r.json::<Value>().await {
                     Ok(v) => {
                         tracing::debug!("GQL {name} -> {status}: {v}");
+                        let replies = v.as_array().map(|a| a.iter().collect()).unwrap_or_else(|| vec![&v]);
+                        if !status.is_success()
+                            || replies.iter().any(|r| !r["errors"].is_null() || !r["error"].is_null())
+                        {
+                            tracing::warn!("Twitch returned an error for {name} ({status}): {v}");
+                        }
                         v
                     }
                     Err(e) => {
@@ -207,7 +213,8 @@ impl App {
         r["data"]["user"]["id"].as_str().map(String::from)
     }
 
-    pub async fn get_followers(&self, order: &str) -> Vec<String> {
+    /// Errors rather than returning part of the list.
+    pub async fn get_followers(&self, order: &str) -> anyhow::Result<Vec<String>> {
         let mut out = vec![];
         let mut cursor = String::new();
         loop {
@@ -215,7 +222,9 @@ impl App {
                 .gql(op(ops::CHANNEL_FOLLOWS, json!({"limit": 100, "order": order.to_uppercase(), "cursor": cursor})))
                 .await;
             let f = &r["data"]["user"]["follows"];
-            let Some(edges) = f["edges"].as_array() else { break };
+            let Some(edges) = f["edges"].as_array() else {
+                anyhow::bail!("Twitch didn't return the list of followed channels");
+            };
             for e in edges {
                 if let Some(l) = e["node"]["login"].as_str() {
                     out.push(l.to_lowercase());
@@ -226,7 +235,7 @@ impl App {
                 break;
             }
         }
-        out
+        Ok(out)
     }
 
     // ------------------------------------------------------------ stream status
@@ -598,7 +607,9 @@ impl App {
         {
             let mut s = self.streamers.lock();
             let st = &mut s[idx];
-            st.channel_points = cp["balance"].as_i64().unwrap_or(st.channel_points);
+            if let Some(balance) = cp["balance"].as_i64() {
+                st.set_balance(balance);
+            }
             st.active_multipliers = cp["activeMultipliers"]
                 .as_array()
                 .map(|a| a.iter().filter_map(|m| m["factor"].as_f64()).collect())
@@ -653,7 +664,7 @@ impl App {
             (
                 st.username.clone(),
                 st.channel_id.clone(),
-                st.community_goals.values().any(|g| g.status == "STARTED" && g.is_in_stock),
+                st.enabled && st.community_goals.values().any(|g| g.status == "STARTED" && g.is_in_stock),
             )
         };
         if !any_active {
@@ -690,8 +701,7 @@ impl App {
                     json!({"input": {"amount": amount, "channelID": channel_id, "goalID": goal_id, "transactionID": random_hex(32)}}),
                 ))
                 .await;
-            let err = &r["data"]["contributeCommunityPointsCommunityGoal"]["error"];
-            if !err.is_null() {
+            if let Err(err) = gql_result(&r, "contributeCommunityPointsCommunityGoal") {
                 tracing::error!("Unable to contribute channel points to community goal '{title}', reason '{err}'");
             } else {
                 tracing::info!("Contributed {amount} channel points to community goal '{title}'");
@@ -708,7 +718,13 @@ impl App {
         }
         let balance_idx = self.predictions.lock().get(&event_id).map(|e| e.streamer_idx);
         let Some(idx) = balance_idx else { return };
-        let balance = self.streamers.lock()[idx].channel_points;
+        let (balance, enabled) = {
+            let s = self.streamers.lock();
+            (s[idx].channel_points, s[idx].enabled)
+        };
+        if !enabled {
+            return; // unchecked while we were waiting to bet
+        }
         let reduce = rand::thread_rng().gen_range(1.0..5.0);
 
         enum Plan {
@@ -768,9 +784,8 @@ impl App {
                     json!({"input": {"eventID": event_id, "outcomeID": outcome_id, "points": amount, "transactionID": random_hex(32)}}),
                 ))
                 .await;
-            let err = &r["data"]["makePrediction"]["error"];
-            if !err.is_null() {
-                self.notifier.event(Event::BetFailed, format!("🍀 Failed to place bet, error: {}", jstr(&err["code"])));
+            if let Err(err) = gql_result(&r, "makePrediction") {
+                self.notifier.event(Event::BetFailed, format!("🍀 Failed to place bet, error: {err}"));
             }
         }
     }
@@ -923,8 +938,11 @@ impl App {
 
     /// Restore enabled/pinned flags and lifetime stats saved by a previous run.
     pub fn load_state(&self) {
-        let Ok(text) = std::fs::read_to_string(self.state_path()) else { return };
-        let Ok(v) = serde_json::from_str::<Value>(&text) else { return };
+        let v = match read_json(&self.state_path()) {
+            Ok(v) => v.unwrap_or(Value::Null),
+            // Channels stay "not loaded", so `save_state` leaves their saved data alone.
+            Err(e) => return tracing::error!("Can't read {}: {e}", self.state_path().display()),
+        };
         let mut s = self.streamers.lock();
         for st in s.iter_mut().filter(|st| !st.state_loaded) {
             st.state_loaded = true;
@@ -990,15 +1008,14 @@ impl App {
         static SAVE: Mutex<()> = parking_lot::const_mutex(());
         let _g = SAVE.lock();
         // Merge into the existing file so channels not loaded this run (e.g. unfollowed) keep their data.
-        let mut doc: serde_json::Map<String, Value> = std::fs::read_to_string(self.state_path())
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default();
+        let Ok(old) = read_json(&self.state_path()) else { return };
+        let mut doc = old.and_then(|v| v.as_object().cloned()).unwrap_or_default();
         let current: serde_json::Map<String, Value> = self
             .streamers
             .lock()
             .iter()
+            // Until saved data is applied, an entry only holds defaults.
+            .filter(|st| st.state_loaded)
             .map(|st| {
                 (
                     st.username.clone(),
@@ -1237,6 +1254,16 @@ fn last_url(playlist: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn silence_and_errors_are_not_success() {
+        use serde_json::{json, Value};
+        let check = |v: Value| super::gql_result(&v, "makePrediction").is_ok();
+        assert!(!check(Value::Null));
+        assert!(!check(json!({"errors": [{"message": "PersistedQueryNotFound"}]})));
+        assert!(!check(json!({"data": {"makePrediction": {"error": {"code": "NOT_ENOUGH_POINTS"}}}})));
+        assert!(check(json!({"data": {"makePrediction": {"error": null}}})));
+    }
+
     #[test]
     fn last_url_picks_last_http_line() {
         let m = "#EXTM3U\n#EXT-X-STREAM-INF:...\nhttps://a/720.m3u8\n#EXT-X-STREAM-INF:...\nhttps://a/160.m3u8\n";
