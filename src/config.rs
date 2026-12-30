@@ -84,6 +84,9 @@ pub struct AnalyticsCfg {
     pub host: String,
     #[serde(default = "default_port")]
     pub port: u16,
+    /// Extra host names the GUI answers to, e.g. the public name of a reverse proxy.
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
     /// `refresh` and `days_ago` do nothing; accepted so older configs still load.
     #[serde(default, rename = "refresh")]
     _refresh: u32,
@@ -92,7 +95,7 @@ pub struct AnalyticsCfg {
 }
 impl Default for AnalyticsCfg {
     fn default() -> Self {
-        AnalyticsCfg { host: default_host(), port: default_port(), _refresh: 0, _days_ago: 0 }
+        AnalyticsCfg { host: default_host(), port: default_port(), allowed_hosts: vec![], _refresh: 0, _days_ago: 0 }
     }
 }
 fn default_host() -> String {
@@ -368,6 +371,7 @@ file_level = "debug"
 [analytics]
 host = "127.0.0.1"
 port = 5000
+# allowed_hosts = ["miner.example.com"]  # host names the GUI also answers to (reverse proxy)
 
 [streamer_defaults]
 make_predictions = false

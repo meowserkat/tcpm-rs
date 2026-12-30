@@ -25,7 +25,7 @@ No Python, no runtime dependencies — one static-ish executable plus a TOML con
 
 ## Version
 
-Current version: **0.0.18**. See [CHANGELOG.md](CHANGELOG.md) for detailed release notes. The version is shown in the console at startup and in the web GUI header.
+Current version: **0.0.19**. See [CHANGELOG.md](CHANGELOG.md) for detailed release notes. The version is shown in the console at startup and in the web GUI header.
 
 ## Download (Windows)
 
@@ -49,7 +49,7 @@ $EDITOR config.toml            # set username + streamers
 ./tcpm -c other.toml run       # alternate config
 ```
 
-Open **http://127.0.0.1:5000/** for the web GUI (host/port under `[analytics]`). Pinned/disabled choices and all-time stats persist in `state/<user>.json`.
+Open **http://127.0.0.1:5000/** for the web GUI (host/port under `[analytics]`). Pinned/disabled choices and all-time stats persist in `state/<user>.json`. To reach the GUI by a host name other than `localhost` or an IP address (a reverse proxy, say), list it in `allowed_hosts`.
 
 ### Followed channels, order and portability
 With `streamers = []` (the default) the miner loads every channel you follow at startup. In the GUI you can drag rows (or ▲▼) to set their order, uncheck channels you don't want to earn on, and 📌 pin favourites. Everything is saved to `state/<user>.json` as you change it, along with all-time watch time and points earned.

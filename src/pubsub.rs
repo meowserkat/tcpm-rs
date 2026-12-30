@@ -200,6 +200,7 @@ fn handle_message(app: &Arc<App>, d: &Value, dedup: &Arc<Mutex<(String, String)>
         *last = (ts, ident);
     }
     let Some(idx) = app.find_streamer(&m.channel_id) else { return };
+    let enabled = app.streamers.lock()[idx].enabled;
     let app = app.clone();
     match m.topic.as_str() {
         "community-points-user-v1" => on_points(&app, idx, &m),
@@ -217,12 +218,12 @@ fn handle_message(app: &Arc<App>, d: &Value, dedup: &Arc<Mutex<(String, String)>
             }
             _ => {}
         },
-        "raid" if m.kind == "raid_update_v2" => {
+        "raid" if enabled && m.kind == "raid_update_v2" => {
             let raid = &m.message["raid"];
             let (id, target) = (jstr(&raid["id"]), jstr(&raid["target_login"]));
             tokio::spawn(async move { app.join_raid(idx, id, target).await });
         }
-        "community-moments-channel-v1" if m.kind == "active" => {
+        "community-moments-channel-v1" if enabled && m.kind == "active" => {
             let moment = jstr(&m.data["moment_id"]);
             tokio::spawn(async move { app.claim_moment(idx, &moment).await });
         }

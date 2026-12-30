@@ -186,12 +186,17 @@ impl App {
                 let status = r.status();
                 match r.json::<Value>().await {
                     Ok(v) => {
-                        tracing::debug!("GQL {name} -> {status}: {v}");
+                        // These replies hold a playback token and signature, so their body is never logged.
+                        let secret = name == "PlaybackAccessToken";
+                        if !secret {
+                            tracing::debug!("GQL {name} -> {status}: {v}");
+                        }
                         let replies = v.as_array().map(|a| a.iter().collect()).unwrap_or_else(|| vec![&v]);
                         if !status.is_success()
                             || replies.iter().any(|r| !r["errors"].is_null() || !r["error"].is_null())
                         {
-                            tracing::warn!("Twitch returned an error for {name} ({status}): {v}");
+                            let shown = if secret { &v["errors"] } else { &v };
+                            tracing::warn!("Twitch returned an error for {name} ({status}): {shown}");
                         }
                         v
                     }
@@ -506,7 +511,7 @@ impl App {
             .await;
         let tok = &r["data"]["streamPlaybackAccessToken"];
         let (Some(sig), Some(value)) = (tok["signature"].as_str(), tok["value"].as_str()) else {
-            anyhow::bail!("missing playback access token: {r}");
+            anyhow::bail!("missing playback access token");
         };
 
         // 2) master playlist -> lowest quality variant (last URL line)
@@ -518,10 +523,13 @@ impl App {
             .header("User-Agent", ua)
             .timeout(Duration::from_secs(20))
             .send()
-            .await?
-            .error_for_status()?
+            .await
+            .map_err(reqwest::Error::without_url)?
+            .error_for_status()
+            .map_err(reqwest::Error::without_url)?
             .text()
-            .await?;
+            .await
+            .map_err(reqwest::Error::without_url)?;
         let variant = last_url(&master).ok_or_else(|| anyhow::anyhow!("no variant in master playlist"))?;
 
         // 3) media playlist -> latest segment; HEAD it to "watch"
@@ -531,18 +539,23 @@ impl App {
             .header("User-Agent", ua)
             .timeout(Duration::from_secs(20))
             .send()
-            .await?
-            .error_for_status()?
+            .await
+            .map_err(reqwest::Error::without_url)?
+            .error_for_status()
+            .map_err(reqwest::Error::without_url)?
             .text()
-            .await?;
+            .await
+            .map_err(reqwest::Error::without_url)?;
         let segment = last_url(&media).ok_or_else(|| anyhow::anyhow!("no segment in media playlist"))?;
         self.http
             .head(segment)
             .header("User-Agent", ua)
             .timeout(Duration::from_secs(20))
             .send()
-            .await?
-            .error_for_status()?;
+            .await
+            .map_err(reqwest::Error::without_url)?
+            .error_for_status()
+            .map_err(reqwest::Error::without_url)?;
 
         // 4) spade "minute-watched" event
         let data = base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&payload)?);

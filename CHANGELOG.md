@@ -9,6 +9,35 @@ when you need to do something after updating.
 
 ---
 
+## [0.0.19] — 2026-12-30
+
+Fixes from a security audit of 0.0.18.
+
+### Fixed
+- The GUI now refuses unknown host names when `host` is a LAN address or `0.0.0.0` too.
+- Other websites can no longer frame the GUI.
+- The playback token no longer appears in the console or log file.
+- A chat message could no longer knock the miner off a channel's chat.
+- Chat mentions are reported at most once a minute per channel.
+- Raids and moments are skipped for channels you turned off or removed.
+- Discord notifications can't ping anyone.
+- Analytics requests only open files that exist and have a channel name.
+- On Linux and macOS the saved login is private from the moment it is written.
+- The chart library is checked against a fixed hash before it runs.
+- Builds use the library versions in `Cargo.lock`; the build action and Docker images are pinned.
+
+### Added
+- `allowed_hosts` under `[analytics]`: extra host names the GUI answers to.
+
+### Upgrade notes
+- If you open the GUI by a name other than `localhost` or an IP address, add it to `allowed_hosts`.
+- Behind a reverse proxy, pass the original `Host` and `Origin` headers and add the public name to
+  `allowed_hosts`. Do **not** rewrite `Origin`, as 0.0.18 suggested: that lets other websites
+  control the GUI.
+- Old log files can contain playback tokens. Delete them before sharing logs.
+
+---
+
 ## [0.0.18] — 2026-12-27
 
 ### Fixed
@@ -36,8 +65,7 @@ when you need to do something after updating.
 ### Upgrade notes
 - Old `logs\<user>.log` files contain your login token. Delete them. If you ever shared one, remove
   the connection on twitch.tv (Settings, Connections), delete `cookies\<user>.json` and log in again.
-- Behind a reverse proxy, it must pass the original `Host` header with `host` set to a LAN address,
-  or rewrite both `Host` and `Origin` to `127.0.0.1:5000`; otherwise the GUI refuses requests.
+- Behind a reverse proxy, see the notes under 0.0.19.
 
 ---
 

@@ -106,6 +106,19 @@ async fn device_flow(http: &reqwest::Client, device_id: &str) -> Result<String> 
     }
 }
 
+/// Write a file that only this user can read, private before the token goes into it.
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut file = opts.open(path)?;
+    // `mode` only applies to a new file.
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    std::io::Write::write_all(&mut file, text.as_bytes())
+}
+
 /// Load a saved session or run the device-code login, then persist it.
 pub async fn login(http: &reqwest::Client, data_dir: &Path, username: &str, device_id: &str) -> Result<Session> {
     let path = cookies_path(data_dir, username);
@@ -132,12 +145,7 @@ pub async fn login(http: &reqwest::Client, data_dir: &Path, username: &str, devi
     }
     let s = Session { token, user_id, login };
     std::fs::create_dir_all(path.parent().unwrap())?;
-    std::fs::write(&path, serde_json::to_string_pretty(&s)?)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
+    write_private(&path, &serde_json::to_string_pretty(&s)?)?;
     tracing::info!("Saved session to {}", path.display());
     Ok(s)
 }
