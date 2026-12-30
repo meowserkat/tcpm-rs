@@ -2,7 +2,7 @@
 
 > Moved to `meowserkat/tcpm-rs`. The project is now the repository root; any `tcpm-rs/` paths and `claude-projects` references below are from before the move.
 
-As of 2026-12-27, version **0.0.18**. Setup and use: [README.md](README.md). Full history: [CHANGELOG.md](CHANGELOG.md).
+As of 2026-12-30, version **0.0.19**. Setup and use: [README.md](README.md). Full history: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it is
 
@@ -68,7 +68,7 @@ against UTC, and `bet_placed` never set.
 
 1. Try Unfollow on one channel and check your Following list on Twitch.
 2. When upstream changes `constants.py` (GQL hashes), copy the new values into `src/constants.rs`.
-3. Later: commit `Cargo.lock` so builds on different PCs (and the release workflow) use the same library versions.
+3. `Cargo.lock` is committed and the release builds with `--locked`: after changing dependencies, commit the updated lock file. Run `cargo update` now and then for library fixes.
 
 ## Making a change
 

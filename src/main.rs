@@ -212,7 +212,7 @@ async fn run(mut cfg: Config) -> Result<()> {
     {
         let c = &app.cfg.analytics;
         let extra = app.analytics.clone().map(analytics::router);
-        tokio::spawn(web::serve(app.clone(), c.host.clone(), c.port, extra));
+        tokio::spawn(web::serve(app.clone(), c.host.clone(), c.port, c.allowed_hosts.clone(), extra));
     }
 
     // Connect to Twitch (the GUI's ▶ ⏹ 🔄 buttons control this from now on).

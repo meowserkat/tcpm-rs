@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-pub async fn serve(app: Arc<App>, host: String, port: u16, extra: Option<Router>) {
+pub async fn serve(app: Arc<App>, host: String, port: u16, hosts: Vec<String>, extra: Option<Router>) {
     let analytics_on = extra.is_some();
     let mut router = Router::new()
         .route("/", get(move || async move { Html(INDEX_HTML.replace("{{analytics}}", &analytics_on.to_string())) }))
@@ -38,10 +38,13 @@ pub async fn serve(app: Arc<App>, host: String, port: u16, extra: Option<Router>
     let bound = host.clone();
     router =
         router.layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| {
-            let ok = allowed(&bound, header(&req, "host"), header(&req, "origin"));
+            let ok = allowed(&bound, &hosts, header(&req, "host"), header(&req, "origin"));
             async move {
                 if ok {
-                    next.run(req).await
+                    let mut res = next.run(req).await;
+                    // Other sites must not frame the page and steer clicks onto its buttons.
+                    res.headers_mut().insert("x-frame-options", axum::http::HeaderValue::from_static("DENY"));
+                    res
                 } else {
                     (StatusCode::FORBIDDEN, "request from another site or host name refused").into_response()
                 }
@@ -71,15 +74,17 @@ fn header<'a>(req: &'a axum::extract::Request, name: &str) -> Option<&'a str> {
 }
 
 /// The GUI has no password, so refuse what a foreign web page could send: a request whose
-/// `Origin` is another site, or (when bound to this PC only) a `Host` that isn't this PC
-/// (DNS rebinding).
-fn allowed(bound: &str, host: Option<&str>, origin: Option<&str>) -> bool {
+/// `Origin` is another site, or a `Host` name that isn't ours (DNS rebinding).
+fn allowed(bound: &str, hosts: &[String], host: Option<&str>, origin: Option<&str>) -> bool {
     let host = host.unwrap_or("");
     let name = match host.rsplit_once(':') {
         Some((n, port)) if port.parse::<u16>().is_ok() => n,
         _ => host,
     };
-    if is_loopback(bound) && !is_loopback(name) {
+    // A rebinding page needs a DNS name of its own, so a bare IP address is safe on a LAN bind.
+    let lan = !is_loopback(bound)
+        && (name.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok() || name.eq_ignore_ascii_case(bound));
+    if !(is_loopback(name) || lan || hosts.iter().any(|h| h.eq_ignore_ascii_case(name))) {
         return false;
     }
     origin.is_none_or(|o| o.split_once("://").is_some_and(|(_, a)| a.eq_ignore_ascii_case(host)))
@@ -91,15 +96,22 @@ mod tests {
 
     #[test]
     fn refuses_other_sites_and_rebinding() {
-        let me = Some("127.0.0.1:5000");
-        assert!(allowed("127.0.0.1", me, None));
-        assert!(allowed("127.0.0.1", me, Some("http://127.0.0.1:5000")));
-        assert!(allowed("127.0.0.1", Some("[::1]:5000"), None));
-        assert!(!allowed("127.0.0.1", me, Some("https://evil.example")));
-        assert!(!allowed("127.0.0.1", me, Some("null")));
-        assert!(!allowed("127.0.0.1", Some("evil.example:5000"), None));
-        assert!(allowed("0.0.0.0", Some("192.168.1.5:5000"), Some("http://192.168.1.5:5000")));
-        assert!(!allowed("0.0.0.0", Some("192.168.1.5:5000"), Some("https://evil.example")));
+        let none: [String; 0] = [];
+        let ok = |bound: &str, host, origin| allowed(bound, &none, Some(host), origin);
+        let me = "127.0.0.1:5000";
+        assert!(ok("127.0.0.1", me, None));
+        assert!(ok("127.0.0.1", me, Some("http://127.0.0.1:5000")));
+        assert!(ok("127.0.0.1", "[::1]:5000", None));
+        assert!(!ok("127.0.0.1", me, Some("https://evil.example")));
+        assert!(!ok("127.0.0.1", me, Some("null")));
+        assert!(!ok("127.0.0.1", "evil.example:5000", None));
+        assert!(!ok("127.0.0.1", "192.168.1.5:5000", None));
+        assert!(ok("0.0.0.0", "192.168.1.5:5000", Some("http://192.168.1.5:5000")));
+        assert!(ok("0.0.0.0", "[fe80::1]:5000", None));
+        assert!(!ok("0.0.0.0", "192.168.1.5:5000", Some("https://evil.example")));
+        assert!(!ok("0.0.0.0", "evil.example:5000", Some("http://evil.example:5000")));
+        let proxy = ["miner.example".to_string()];
+        assert!(allowed("127.0.0.1", &proxy, Some("miner.example"), Some("https://miner.example")));
     }
 }
 
@@ -518,7 +530,7 @@ document.title={channels:'Channels',activity:'Recent activity',analytics:'Analyt
 // ---- analytics view
 let acur=null,achart=null,arows=[];
 const iso=o=>new Date(Date.now()-o*864e5).toLocaleDateString('en-CA'); // local yyyy-mm-dd
-function loadApex(){return window.ApexCharts?Promise.resolve():new Promise((ok,bad)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/apexcharts/3.45.1/apexcharts.min.js';s.onload=ok;s.onerror=bad;document.head.appendChild(s)})}
+function loadApex(){return window.ApexCharts?Promise.resolve():new Promise((ok,bad)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/apexcharts/3.45.1/apexcharts.min.js';s.integrity='sha512-mDe5mwqn4f61Fafj3rll7+89g6qu7/1fURxsWbbEkTmOuMebO9jf1C3Esw95oDfBLUycDza2uxAiPa4gdw/hfg==';s.crossOrigin='anonymous';s.onload=ok;s.onerror=bad;document.head.appendChild(s)})}
 async function aList(){try{arows=await (await fetch('streamers')).json()}catch(e){arows=[]}aDraw();if(!acur&&arows.length)aSelect(arows[0].name);if(!arows.length)$('#achart').innerHTML='<div class="empty">No analytics data yet. Points history appears here as channels earn points.</div>'}
 function aDraw(){const k=$('#asort').value;const r=[...arows].sort((a,b)=>k==='name'?a.name.localeCompare(b.name):(b[k]||0)-(a[k]||0));
   $('#alist').innerHTML=r.map(s=>`<button class="${s.name===acur?'on':''}" data-n="${esc(s.name)}"><span>${esc(s.name)}</span><small>${c(s.points)}</small></button>`).join('')}

@@ -158,11 +158,13 @@ impl Notifier {
         if let Some(d) = c.discord.as_ref().filter(|d| wants(&d.events, event)) {
             self.http
                 .post(&d.webhook_api)
-                .form(&[
-                    ("content", msg),
-                    ("username", "Twitch Channel Points Miner"),
-                    ("avatar_url", "https://i.imgur.com/X9fEkhT.png"),
-                ])
+                .json(&json!({
+                    "content": msg,
+                    "username": "Twitch Channel Points Miner",
+                    "avatar_url": "https://i.imgur.com/X9fEkhT.png",
+                    // The text comes partly from other people: never let it ping anyone.
+                    "allowed_mentions": {"parse": []},
+                }))
                 .send()
                 .await?;
         }

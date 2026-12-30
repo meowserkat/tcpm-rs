@@ -87,7 +87,8 @@ impl Analytics {
 
     fn read(&self, streamer: &str) -> Option<Value> {
         let name = streamer.trim_end_matches(".json");
-        if name.contains(['/', '\\']) || name.contains("..") {
+        // Twitch login characters only: no paths and no drive letters.
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
             return None;
         }
         let _g = self.lock.lock();
@@ -178,9 +179,15 @@ async fn streamers(State(a): State<Analytics>) -> Json<Value> {
 }
 
 async fn one(State(a): State<Analytics>, AxPath(name): AxPath<String>, Query(r): Query<Range>) -> impl IntoResponse {
-    let doc = tokio::task::spawn_blocking(move || a.read(&name).map(|d| (d, name))).await.ok().flatten();
+    let doc = tokio::task::spawn_blocking(move || {
+        // Only files that are there, so a device name such as CON is never opened.
+        a.list().iter().any(|n| n == name.trim_end_matches(".json")).then(|| a.read(&name)).flatten()
+    })
+    .await
+    .ok()
+    .flatten();
     match doc {
-        Some((doc, _)) => {
+        Some(doc) => {
             let mut v = filter(&doc, &r);
             downsample(&mut v, 1500);
             (StatusCode::OK, Json(v))
